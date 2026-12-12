@@ -19,6 +19,8 @@ Keep the folder in mind. The setup asks for it in step 2.
 3. In the window that opens, pick the folder that holds `pcsx2-qt.exe`. Press **Cancel** to type the path instead.
 4. Pick the folder that holds your games. Press **Cancel** to use `Roms` inside the emulator folder. The setup makes that folder for you.
 
+The setup also copies the TV mod into your game folder, so the X press works.
+
 The setup writes the emulator path into these files:
 
 | File | Change |

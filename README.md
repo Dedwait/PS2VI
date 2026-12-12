@@ -2,11 +2,13 @@
 
 Starts a PlayStation 2 emulator from the TV console in Vodka (or Larp). You press **X** on the third TV page, the emulator opens on its game list full screen, you pick a game, and you play. Hold **LB + RB + L3 + R3** to stop: the emulator saves its state, closes, and the game gets the pad and the focus back.
 
-This folder is the TV side of the setup. It needs the TV mod that draws the Pictures page and starts the launcher when you press X.
+The folder holds the TV mod, which draws the console page and starts the launcher when you press X, and the helper files that start the emulator.
+
+The TV mod is from **bbc-mods** (GPL-3.0-or-later). See [CREDITS.md](CREDITS.md).
 
 ## What you need
 
-- The TV mod that runs the console in Vodka or Larp
+- Vodka or Larp
 - PCSX2 from <https://pcsx2.net/downloads/>
 - Your own BIOS file
 - Your own legally owned game files
@@ -16,11 +18,12 @@ This project ships no games and no BIOS files.
 ## Install
 
 1. Copy this folder into your game folder, so you have `<game folder>\PS2VI\`.
-2. Double-click `Setup.cmd`.
-3. Pick the folder that holds `pcsx2-qt.exe`.
-4. Pick the folder that holds your games.
+2. Close the game.
+3. Double-click `Setup.cmd`.
+4. Pick the folder that holds `pcsx2-qt.exe`.
+5. Pick the folder that holds your games.
 
-The setup points every file at those two folders. Run it again if you move the emulator.
+The setup points every file at those two folders, and copies the TV mod into the game folder. Run it again if you move the emulator.
 
 Full steps, including the cover art, are in [PS2-Emulator-Instructions.md](PS2-Emulator-Instructions.md).
 
@@ -34,9 +37,14 @@ Full steps, including the cover art, are in [PS2-Emulator-Instructions.md](PS2-E
 | `Emulator-Window.ps1` | Removes the window border and fills the screen |
 | `Watch-Pad.ps1` | Reads the pad, holds the game's controller, closes the emulator on the stop combo, closes the console windows |
 | `PS2-Emulator-Instructions.md` | The player guide |
+| `modfiles\` | The TV mod from bbc-mods: `xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll` |
+| `PS2VI-tv-mod.patch` | The TV changes on top of bbc-mods, as a source patch |
+| `CREDITS.md` | Credit and licence notes |
+| `LICENSE-GPL-3.0.txt` | The licence of the bbc-mods files |
 
 ## Notes
 
 - Use only games and BIOS files that you own.
 - The mod looks for this folder as `PS2VI` in the game folder. The old folder name `custom-radios` still works.
+- Copying the TV mod replaces `xinput1_4.dll` and `bbc_mods.dll` in the game folder, as bbc-mods does. Keep a copy of the ones you have now if you use other mods.
 - Tested on Windows 11 with PCSX2 2.8.2 and an Xbox layout pad.

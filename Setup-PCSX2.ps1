@@ -109,6 +109,28 @@ if (-not $ini) {
     Write-Host "Updated $ini so the game list scans $RomsFolder"
 }
 
+# 6. Copy the TV mod into the game folder (the folder above this one).
+$gameFolder = Split-Path -Parent $here
+$modFiles = Join-Path $here 'modfiles'
+$gameExe = @('vodka.exe', 'larp.exe') |
+    ForEach-Object { Join-Path $gameFolder $_ } |
+    Where-Object { Test-Path -LiteralPath $_ } |
+    Select-Object -First 1
+if (-not (Test-Path -LiteralPath $modFiles)) {
+    Write-Host "No modfiles folder found; the TV mod is not installed."
+} elseif (-not $gameExe) {
+    Write-Host "Put the PS2VI folder in your game folder, then run this setup again to install the TV mod."
+} elseif (Get-Process -Name 'vodka', 'vodka-launcher', 'larp' -ErrorAction SilentlyContinue) {
+    Write-Host "Close the game, then run this setup again to install the TV mod."
+} else {
+    Copy-Item -LiteralPath (Join-Path $modFiles 'xinput1_4.dll') -Destination $gameFolder -Force
+    Copy-Item -LiteralPath (Join-Path $modFiles 'bbc_mods.dll') -Destination $gameFolder -Force
+    $modsFolder = Join-Path $gameFolder 'mods'
+    if (-not (Test-Path -LiteralPath $modsFolder)) { New-Item -ItemType Directory -Path $modsFolder -Force | Out-Null }
+    Copy-Item -LiteralPath (Join-Path $modFiles 'mods\custom_radio.dll') -Destination $modsFolder -Force
+    Write-Host "Copied the TV mod into $gameFolder"
+}
+
 Write-Host ""
 Write-Host "Done. Next:"
 Write-Host "1. Start the emulator from the TV page (X), and give PCSX2 your own BIOS file when it asks."

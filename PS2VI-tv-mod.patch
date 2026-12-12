@@ -1,0 +1,853 @@
+diff --git a/mods/custom-radio/src/icons.rs b/mods/custom-radio/src/icons.rs
+index 35dc05f..65f6218 100644
+--- a/mods/custom-radio/src/icons.rs
++++ b/mods/custom-radio/src/icons.rs
+@@ -165,6 +165,10 @@ unsafe extern "win64" fn hook_load_tiled_image(
+     tiled_id: u64,
+     rect: *const [f32; 4],
+ ) -> usize {
++    if let Some(img) = unsafe { crate::tv::serve_screen(image_creator, tiled_id) } {
++        return img;
++    }
++
+     if is_custom_icon_id(tiled_id) && image_creator > 0x10000 {
+         let tex_mgr = sdk::read::<usize>(image_creator + 0x18).unwrap_or(0);
+         if tex_mgr > 0x10000 {
+diff --git a/mods/custom-radio/src/lib.rs b/mods/custom-radio/src/lib.rs
+index 63a8a30..9325aa1 100644
+--- a/mods/custom-radio/src/lib.rs
++++ b/mods/custom-radio/src/lib.rs
+@@ -8,11 +8,13 @@ pub mod config;
+ pub mod game_bridge;
+ pub mod icons;
+ pub mod native_stations;
++pub mod pad;
+ pub mod radio;
+ pub mod sdk;
+ pub mod spotify_api;
+ pub mod spotify_smtc;
+ pub mod streams;
++pub mod tv;
+ pub mod util;
+ pub mod wheel;
+ pub mod ytdlp;
+@@ -38,7 +40,8 @@ fn init_logging() {
+         .join("logs");
+     let _ = std::fs::create_dir_all(&log_dir);
+     let log_path = log_dir.join("custom-radio.log");
+-    if let Ok(file) = OpenOptions::new().create(true).write(true).truncate(true).open(&log_path) {
++    // Append, so a session that dies keeps its last lines for the next start.
++    if let Ok(file) = OpenOptions::new().create(true).append(true).open(&log_path) {
+         let _ = tracing_subscriber::fmt()
+             .with_ansi(false)
+             .with_target(false)
+diff --git a/mods/custom-radio/src/pad.rs b/mods/custom-radio/src/pad.rs
+new file mode 100644
+index 0000000..070d19a
+--- /dev/null
++++ b/mods/custom-radio/src/pad.rs
+@@ -0,0 +1,131 @@
++//! Holds the game's controller still while the TV screen shows a live picture.
++//!
++//! `XInputEnable(false)` makes every controller read in this program return a neutral state:
++//! buttons up, sticks centred, triggers 0. The controller stays connected, so the game shows no
++//! "controller disconnected" message. Each program has its own XInput state, so another program
++//! (the emulator on the TV) still reads the real controller.
++
++use std::ffi::c_void;
++use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
++
++type XInputEnableFn = unsafe extern "system" fn(i32);
++
++static ENABLE: AtomicUsize = AtomicUsize::new(0);
++static RESOLVED: AtomicBool = AtomicBool::new(false);
++static HELD: AtomicBool = AtomicBool::new(false);
++
++#[link(name = "kernel32")]
++unsafe extern "system" {
++    fn LoadLibraryA(name: *const u8) -> *mut c_void;
++    fn GetProcAddress(module: *mut c_void, name: *const u8) -> *const c_void;
++}
++
++fn enable_fn() -> Option<XInputEnableFn> {
++    if !RESOLVED.swap(true, Ordering::AcqRel) {
++        for name in [
++            b"xinput1_4.dll\0".as_slice(),
++            b"xinput1_3.dll\0".as_slice(),
++        ] {
++            let module = unsafe { LoadLibraryA(name.as_ptr()) };
++            if module.is_null() {
++                continue;
++            }
++            let proc = unsafe { GetProcAddress(module, b"XInputEnable\0".as_ptr()) };
++            if proc.is_null() {
++                continue;
++            }
++            let f: XInputEnableFn = unsafe { std::mem::transmute(proc) };
++            ENABLE.store(f as usize, Ordering::Release);
++            tracing::info!("tv pad: the game's controller is held with XInputEnable");
++            return Some(f);
++        }
++        tracing::warn!("tv pad: XInputEnable not found; the game keeps the controller");
++        return None;
++    }
++    let f = ENABLE.load(Ordering::Acquire);
++    if f == 0 {
++        None
++    } else {
++        Some(unsafe { std::mem::transmute::<usize, XInputEnableFn>(f) })
++    }
++}
++
++#[repr(C)]
++#[derive(Clone, Copy, Default)]
++struct Gamepad {
++    buttons: u16,
++    left_trigger: u8,
++    right_trigger: u8,
++    thumb_lx: i16,
++    thumb_ly: i16,
++    thumb_rx: i16,
++    thumb_ry: i16,
++}
++
++#[repr(C)]
++#[derive(Clone, Copy, Default)]
++struct PadState {
++    packet_number: u32,
++    gamepad: Gamepad,
++}
++
++type XInputGetStateFn = unsafe extern "system" fn(u32, *mut PadState) -> u32;
++
++static GET_STATE: AtomicUsize = AtomicUsize::new(0);
++static GET_RESOLVED: AtomicBool = AtomicBool::new(false);
++
++fn get_state_fn() -> Option<XInputGetStateFn> {
++    if !GET_RESOLVED.swap(true, Ordering::AcqRel) {
++        for name in [
++            b"xinput1_4.dll\0".as_slice(),
++            b"xinput1_3.dll\0".as_slice(),
++        ] {
++            let module = unsafe { LoadLibraryA(name.as_ptr()) };
++            if module.is_null() {
++                continue;
++            }
++            let proc = unsafe { GetProcAddress(module, b"XInputGetState\0".as_ptr()) };
++            if proc.is_null() {
++                continue;
++            }
++            GET_STATE.store(proc as usize, Ordering::Release);
++            return Some(unsafe { std::mem::transmute::<*const c_void, XInputGetStateFn>(proc) });
++        }
++        return None;
++    }
++    let f = GET_STATE.load(Ordering::Acquire);
++    if f == 0 {
++        None
++    } else {
++        Some(unsafe { std::mem::transmute::<usize, XInputGetStateFn>(f) })
++    }
++}
++
++/// Buttons of the first connected controller, or `None` when there is no controller.
++/// This reads the real controller, so only use it while the game's controller is not held.
++pub fn buttons() -> Option<u16> {
++    let f = get_state_fn()?;
++    for slot in 0..4u32 {
++        let mut state = PadState::default();
++        if unsafe { f(slot, &mut state) } == 0 {
++            return Some(state.gamepad.buttons);
++        }
++    }
++    None
++}
++
++/// Holds the game's controller still (`true`), or gives it back (`false`).
++pub fn set_held(held: bool) {
++    if HELD.swap(held, Ordering::AcqRel) == held {
++        return;
++    }
++    let Some(f) = enable_fn() else {
++        return;
++    };
++    unsafe { f(if held { 0 } else { 1 }) };
++    if held {
++        tracing::info!("tv pad: game controller held still; the other program gets the controller");
++    } else {
++        tracing::info!("tv pad: game controller is active again");
++    }
++}
+diff --git a/mods/custom-radio/src/radio.rs b/mods/custom-radio/src/radio.rs
+index d07c4af..a6b88ef 100644
+--- a/mods/custom-radio/src/radio.rs
++++ b/mods/custom-radio/src/radio.rs
+@@ -130,6 +130,7 @@ pub fn tick() {
+         return;
+     }
+     wheel::redraw_if_needed();
++    crate::tv::tick();
+     let now = ms() as u64;
+     if now.saturating_sub(LAST_TICK_MS.load(Ordering::Relaxed)) < 100 {
+         return;
+@@ -1492,6 +1493,7 @@ pub fn install(base: usize) {
+     let _ = RT.set(Arc::clone(&rt));
+ 
+     icons::install(base);
++    crate::tv::install(base);
+     game_bridge::install(base);
+     native_stations::install(base);
+     wheel::install(base);
+diff --git a/mods/custom-radio/src/tv.rs b/mods/custom-radio/src/tv.rs
+new file mode 100644
+index 0000000..cdb8778
+--- /dev/null
++++ b/mods/custom-radio/src/tv.rs
+@@ -0,0 +1,647 @@
++//! Live picture on the TV console screens inside the minigames.
++//!
++//! The game asks the UI image loader for a screen's tiled texture picture (`LoadTiledTextureImage`,
++//! hooked in `icons.rs`). We answer with a Scaleform `RawImage` of our own built from a raw RGBA
++//! frame file on disk. That alone is a fixed picture: the UI keeps the image it was given.
++//!
++//! To keep the picture live we re-run the game's own screen load (`0x00EB_8760`, with the arguments
++//! captured the first time the screen is opened) from the script tick, a few times per second.
++//! Each re-run comes back through the loader and gets a brand-new picture, so the UI swaps its
++//! texture and never sees us write into a picture it may already have released.
++//!
++//! Frame file: `custom-radios\tv-live.rgba` (falls back to `tv-image.rgba`), 8-byte header with
++//! little-endian width and height, then `width * height` rows of RGBA bytes, 512x288.
++
++use std::path::PathBuf;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
++
++use crate::sdk;
++
++/// Tiled texture ids of the TV console screens.
++const SCREEN_IDS: [u64; 3] = [
++    0x608B_F472_BBEB_DF5A, // first minigame
++    0x50B4_807A_C9C0_4456, // second and third minigames
++    0x28FC_CFF5_C16F_EE70, // seen once, not a screen
++];
++
++/// The screen that starts the emulator: the third option of the same TV.
++const LAUNCH_ID: u64 = 0x28FC_CFF5_C16F_EE70;
++/// The tile drawn by `Make-TV-Tile.ps1` that sits on that screen.
++const LAUNCH_FILE: &str = "tv-launch.rgba";
++/// A frame file younger than this counts as a live picture.
++const LIVE_FRESH_MS: u64 = 2000;
++/// The controller button that starts the emulator: `XINPUT_GAMEPAD_X`.
++const LAUNCH_BUTTON: u16 = 0x4000;
++/// Ignore the button for this long after a start, so one press starts one emulator.
++const LAUNCH_COOLDOWN_MS: u64 = 20_000;
++
++const TV_WIDTH: u32 = 512;
++const TV_HEIGHT: u32 = 288;
++const FRAME_BYTES: usize = (TV_WIDTH as usize) * (TV_HEIGHT as usize) * 4;
++
++// Verified RVAs (build 1.0.2.1).
++const RVA_RAW_IMAGE_CREATE: usize = 0x0455_94F0;
++/// `push r15; push r14; push r13; push r12; push rsi; push rdi; push rbp; push rbx; sub rsp, 0x48`
++const ENTRY_RAW_IMAGE_CREATE: &[u8] = &[
++    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x48,
++];
++
++/// The UI call that asks for a screen picture:
++/// `f(this, tiled_id: u64, a3, rect: *const f32x2, a5: *const [u8;16], a6: usize) -> image`
++const RVA_SCREEN_LOAD: usize = 0x00EB_8760;
++/// `push r14; push rsi; push rdi; push rbp; push rbx; sub rsp, 0x50`
++const ENTRY_SCREEN_LOAD: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50];
++
++/// Scaleform 4.x `Image_R8G8B8A8` format enum.
++const SF_IMAGE_R8G8B8A8: u32 = 1;
++
++/// Shortest gap between two picture refreshes (about 14 per second).
++const RELOAD_MS: u64 = 70;
++/// How long one live frame keeps the game's controller held still.
++const LIVE_HOLD_MS: u64 = 2000;
++/// Safety cap: stop refreshing after this many reloads in one session.
++const MAX_RELOADS: u32 = 240_000;
++
++static BASE: AtomicUsize = AtomicUsize::new(0);
++static ORIG_SCREEN_LOAD: AtomicUsize = AtomicUsize::new(0);
++static INSTALLED: AtomicBool = AtomicBool::new(false);
++static SERVES: AtomicU32 = AtomicU32::new(0);
++static RELOADS: AtomicU32 = AtomicU32::new(0);
++static LAST_RELOAD_MS: AtomicU64 = AtomicU64::new(0);
++/// One reload at a time. The script tick runs on several worker threads, and two calls into the
++/// game's screen load at the same time crash the game.
++static RELOADING: AtomicBool = AtomicBool::new(false);
++/// Time of the last live frame handed to the screen.
++static LAST_SERVE_MS: AtomicU64 = AtomicU64::new(0);
++/// When the emulator was last started from the launcher tile, and whether the button is down now.
++static LAUNCH_STARTED_MS: AtomicU64 = AtomicU64::new(0);
++static LAUNCH_HELD: AtomicBool = AtomicBool::new(false);
++static NO_FRAME_LOGGED: AtomicBool = AtomicBool::new(false);
++/// Time stamp of the live picture file the tick has already shown.
++static LAST_LIVE: Mutex<Option<(u64, u64)>> = Mutex::new(None);
++static TICK_SEEN: AtomicBool = AtomicBool::new(false);
++static LOAD_TID: AtomicU32 = AtomicU32::new(0);
++static TICK_TID: AtomicU32 = AtomicU32::new(0);
++/// The frame file that is on screen right now, and its time and size.
++static LAST_SERVED: Mutex<Option<(PathBuf, (u64, u64))>> = Mutex::new(None);
++#[link(name = "kernel32")]
++unsafe extern "system" {
++    fn GetCurrentThreadId() -> u32;
++}
++
++fn thread_id() -> u32 {
++    unsafe { GetCurrentThreadId() }
++}
++
++#[derive(Default)]
++#[repr(C)]
++struct ProcessMemoryCounters {
++    cb: u32,
++    page_fault_count: u32,
++    peak_working_set_size: usize,
++    working_set_size: usize,
++    quota_peak_paged_pool_usage: usize,
++    quota_paged_pool_usage: usize,
++    quota_peak_non_paged_pool_usage: usize,
++    quota_non_paged_pool_usage: usize,
++    pagefile_usage: usize,
++    peak_pagefile_usage: usize,
++}
++
++#[link(name = "psapi")]
++unsafe extern "system" {
++    fn GetProcessMemoryInfo(
++        process: *mut core::ffi::c_void,
++        counters: *mut ProcessMemoryCounters,
++        cb: u32,
++    ) -> i32;
++}
++
++#[link(name = "kernel32")]
++unsafe extern "system" {
++    #[link_name = "GetCurrentProcess"]
++    fn current_process() -> *mut core::ffi::c_void;
++}
++
++/// Memory the game has committed, in megabytes.
++fn commit_mb() -> usize {
++    let mut counters = ProcessMemoryCounters {
++        cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
++        ..Default::default()
++    };
++    let ok = unsafe { GetProcessMemoryInfo(current_process(), &mut counters, counters.cb) } != 0;
++    if ok { counters.pagefile_usage / (1024 * 1024) } else { 0 }
++}
++
++/// Change time and size of a file, to see whether it holds a new picture.
++fn stamp_of(path: &PathBuf) -> Option<(u64, u64)> {
++    let meta = std::fs::metadata(path).ok()?;
++    let ms = meta
++        .modified()
++        .ok()?
++        .duration_since(std::time::UNIX_EPOCH)
++        .ok()?
++        .as_millis() as u64;
++    Some((ms, meta.len()))
++}
++
++/// Arguments of the load call that is running right now, so `serve_screen` can keep them.
++#[derive(Clone, Copy)]
++struct LoadCall {
++    resource: usize,
++    vtable: usize,
++    arg2: usize,
++    rect: [u8; 8],
++    info: [u8; 16],
++    arg5: usize,
++    arg6: usize,
++}
++
++static PENDING: Mutex<Option<LoadCall>> = Mutex::new(None);
++static LIVE: Mutex<Option<LoadCall>> = Mutex::new(None);
++
++fn is_screen_id(id: u64) -> bool {
++    SCREEN_IDS.contains(&id)
++}
++
++/// Every picture id the game has asked for, with how often, so a new screen shows up in the log.
++static ASKS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
++
++fn note_ask(id: u64) {
++    let Ok(mut asks) = ASKS.try_lock() else {
++        return;
++    };
++    if let Some(entry) = asks.iter_mut().find(|e| e.0 == id) {
++        entry.1 += 1;
++        if entry.1 == 3 || entry.1 % 500 == 0 {
++            tracing::info!("tv live: game asked for picture {id:#x} ({} times)", entry.1);
++        }
++        return;
++    }
++    if asks.len() < 40 {
++        asks.push((id, 1));
++        tracing::info!("tv live: new picture id {id:#x}");
++    }
++}
++
++fn frame_dirs() -> Vec<PathBuf> {
++    let mut dirs = Vec::new();
++    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
++        // The PlayStation 2 folder ships as PS2VI; the old name still works.
++        dirs.push(dir.join("PS2VI"));
++        dirs.push(dir.join("custom-radios"));
++    }
++    let configured = crate::config::default_radio_dir();
++    if !dirs.contains(&configured) {
++        dirs.push(configured);
++    }
++    dirs
++}
++
++fn read_frame_file(path: &PathBuf) -> Option<Vec<u8>> {
++    let data = std::fs::read(path).ok()?;
++    if data.len() < 8 + FRAME_BYTES {
++        return None;
++    }
++    let w = u32::from_le_bytes(data[0..4].try_into().ok()?);
++    let h = u32::from_le_bytes(data[4..8].try_into().ok()?);
++    if w != TV_WIDTH || h != TV_HEIGHT {
++        return None;
++    }
++    Some(data[8..8 + FRAME_BYTES].to_vec())
++}
++
++fn now_ms() -> u64 {
++    std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|d| d.as_millis() as u64)
++        .unwrap_or(0)
++}
++
++/// A frame the copier wrote less than `LIVE_FRESH_MS` ago.
++fn live_frame() -> Option<(Vec<u8>, PathBuf)> {
++    for dir in frame_dirs() {
++        let path = dir.join("tv-live.rgba");
++        let fresh = stamp_of(&path).is_some_and(|(ms, _)| now_ms().saturating_sub(ms) < LIVE_FRESH_MS);
++        if !fresh {
++            continue;
++        }
++        if let Some(frame) = read_frame_file(&path) {
++            return Some((frame, path));
++        }
++    }
++    None
++}
++
++/// The tile that starts the emulator.
++fn launch_tile() -> Option<(Vec<u8>, PathBuf)> {
++    for dir in frame_dirs() {
++        let path = dir.join(LAUNCH_FILE);
++        if !path.exists() {
++            continue;
++        }
++        if let Some(frame) = read_frame_file(&path) {
++            return Some((frame, path));
++        }
++    }
++    None
++}
++
++/// True while the emulator runs in its own window in front of the game. The launcher keeps the
++/// marker file fresh, so the game's controller stays held while the emulator is up.
++fn overlay_active() -> bool {
++    for dir in frame_dirs() {
++        let path = dir.join("tv-overlay.on");
++        if let Some((ms, _)) = stamp_of(&path) {
++            return now_ms().saturating_sub(ms) < 10_000;
++        }
++    }
++    false
++}
++
++/// Time stamp of the live picture file, so the tick knows when it changed.
++fn live_stamp() -> Option<(u64, u64)> {
++    for dir in frame_dirs() {
++        if let Some(stamp) = stamp_of(&dir.join("tv-live.rgba")) {
++            return Some(stamp);
++        }
++    }
++    None
++}
++
++fn newest_frame() -> Option<(Vec<u8>, PathBuf)> {
++    for dir in frame_dirs() {
++        for name in ["tv-live.rgba", "tv-image.rgba"] {
++            let path = dir.join(name);
++            if !path.exists() {
++                continue;
++            }
++            match read_frame_file(&path) {
++                Some(frame) => return Some((frame, path)),
++                None => tracing::warn!(
++                    "tv live: {} is not a {TV_WIDTH}x{TV_HEIGHT} RGBA frame",
++                    path.display()
++                ),
++            }
++        }
++    }
++    None
++}
++
++/// Finds the pixel buffer of a screen image: `pPlanes = *(usize*)(img + 0x38)`, then the first
++/// plane holds +0x08 pitch and +0x18 pixel data.
++unsafe fn plane_of(image: usize) -> Option<(usize, usize)> {
++    let planes = sdk::read::<usize>(image + 0x38).filter(|&p| p > 0x10000)?;
++    let w = sdk::read::<u32>(planes).unwrap_or(0);
++    let h = sdk::read::<u32>(planes + 4).unwrap_or(0);
++    let pitch = sdk::read::<usize>(planes + 8).unwrap_or(0);
++    let data_size = sdk::read::<usize>(planes + 0x10).unwrap_or(0);
++    let dst_ptr = sdk::read::<usize>(planes + 0x18).unwrap_or(0);
++    let row_bytes = (TV_WIDTH as usize) * 4;
++    if w != TV_WIDTH
++        || h != TV_HEIGHT
++        || pitch < row_bytes
++        || data_size < pitch * (TV_HEIGHT as usize)
++        || dst_ptr < 0x10000
++    {
++        tracing::warn!(
++            "tv live: unexpected RawImage plane (w={w}, h={h}, pitch={pitch}, sz={data_size}, ptr={dst_ptr:#x})"
++        );
++        return None;
++    }
++    Some((pitch, dst_ptr))
++}
++
++unsafe fn copy_pixels(pitch: usize, dst_ptr: usize, rgba: &[u8]) {
++    let row_bytes = (TV_WIDTH as usize) * 4;
++    for y in 0..(TV_HEIGHT as usize) {
++        let src = unsafe { rgba.as_ptr().add(y * row_bytes) };
++        let dst = (dst_ptr + y * pitch) as *mut u8;
++        unsafe { std::ptr::copy_nonoverlapping(src, dst, row_bytes) };
++    }
++}
++
++/// Builds one Scaleform `RawImage` of `TV_WIDTH`x`TV_HEIGHT`.
++unsafe fn create_screen_image(tex_mgr: usize) -> usize {
++    let base = BASE.load(Ordering::Acquire);
++    if base == 0 {
++        return 0;
++    }
++    type RawImageCreate = unsafe extern "win64" fn(
++        format: u32,
++        mip_levels: u32,
++        size: *const [u32; 2],
++        use_flags: u32,
++        pheap: usize,
++        pupdate_sync: usize,
++    ) -> usize;
++
++    let create: RawImageCreate = unsafe { std::mem::transmute(base + RVA_RAW_IMAGE_CREATE) };
++    let size = [TV_WIDTH, TV_HEIGHT];
++    let raw_img = unsafe { create(SF_IMAGE_R8G8B8A8, 1, &size, 0, 0, tex_mgr) };
++    if raw_img < 0x10000 {
++        return 0;
++    }
++    raw_img
++}
++
++/// Puts the newest frame on the screen that is loading. Returns the image to hand to the UI.
++pub unsafe fn serve_screen(image_creator: usize, tiled_id: u64) -> Option<usize> {
++    if INSTALLED.load(Ordering::Acquire) {
++        note_ask(tiled_id);
++    }
++    if !INSTALLED.load(Ordering::Acquire) || !is_screen_id(tiled_id) || image_creator < 0x10000 {
++        return None;
++    }
++    let Some(tex_mgr) = sdk::read::<usize>(image_creator + 0x18).filter(|&p| p > 0x10000) else {
++        return None;
++    };
++    // Keep the page's load call: the tick needs it to swap in the live picture, and the launcher
++    // needs it to know which page is up.
++    if let Some(call) = PENDING.try_lock().ok().and_then(|g| *g) {
++        if call.arg2 as u64 == tiled_id {
++            if let Ok(mut live) = LIVE.try_lock() {
++                *live = Some(call);
++            }
++        }
++    }
++    // The page keeps the game's own picture; only a live picture from the copier takes its place.
++    let source = live_frame();
++    let Some((frame, path)) = source else {
++        if !NO_FRAME_LOGGED.swap(true, Ordering::Relaxed) {
++            tracing::warn!("tv live: no frame file found in {:?}", frame_dirs());
++        }
++        return None;
++    };
++    let is_live = path
++        .file_name()
++        .is_some_and(|n| n.eq_ignore_ascii_case("tv-live.rgba"));
++    let n = SERVES.fetch_add(1, Ordering::Relaxed) + 1;
++    let tid = thread_id();
++    if LOAD_TID
++        .compare_exchange(0, tid, Ordering::Relaxed, Ordering::Relaxed)
++        .is_ok()
++    {
++        tracing::info!("tv live: picture load runs on thread {tid}");
++    }
++    let stamp = stamp_of(&path);
++    if let Ok(mut last) = LAST_SERVED.try_lock() {
++        *last = stamp.map(|s| (path.clone(), s));
++    }
++
++    // A brand-new picture for every changed frame. We never write into a picture the screen
++    // already holds: the game may have released it, and writing there corrupts game memory.
++    let img = unsafe { create_screen_image(tex_mgr) };
++    if img > 0x10000 {
++        if let Some((pitch, dst)) = unsafe { plane_of(img) } {
++            unsafe { copy_pixels(pitch, dst, &frame) };
++        }
++        tracing::info!("tv live: made a picture for screen {tiled_id:#x}");
++    }
++    if img == 0 {
++        tracing::warn!("tv live: could not build the screen image for {tiled_id:#x}");
++        return None;
++    }
++
++    let pending = PENDING.try_lock().ok().and_then(|g| *g);
++    match pending {
++        Some(call) if call.arg2 as u64 == tiled_id => {
++            if let Ok(mut live) = LIVE.try_lock() {
++                *live = Some(call);
++            }
++        }
++        Some(call) => {
++            if n <= 3 {
++                tracing::warn!(
++                    "tv live: load call captured for {:#x}, not for {tiled_id:#x}; picture stays fixed",
++                    call.arg2
++                );
++            }
++        }
++        None => {
++            if n <= 3 {
++                tracing::warn!("tv live: no load call captured for {tiled_id:#x}; picture stays fixed");
++            }
++        }
++    }
++    tracing::info!(
++        "tv live: served frame #{n} from {} on screen {tiled_id:#x} ({TV_WIDTH}x{TV_HEIGHT})",
++        path.display()
++    );
++    if is_live {
++        LAST_SERVE_MS.store(sdk::ms() as u64, Ordering::Relaxed);
++    }
++    Some(img)
++}
++
++unsafe extern "win64" fn hook_screen_load(
++    this: usize,
++    arg2: usize,
++    rect: usize,
++    info: usize,
++    arg5: usize,
++    arg6: usize,
++) -> usize {
++    if this > 0x10000 && rect > 0x10000 && info > 0x10000 {
++        if let Ok(mut pending) = PENDING.try_lock() {
++            *pending = Some(LoadCall {
++                resource: this,
++                vtable: sdk::read::<usize>(this).unwrap_or(0),
++                arg2,
++                rect: sdk::read::<[u8; 8]>(rect).unwrap_or([0; 8]),
++                info: sdk::read::<[u8; 16]>(info).unwrap_or([0; 16]),
++                arg5,
++                arg6,
++            });
++        }
++    }
++    type Orig = unsafe extern "win64" fn(usize, usize, usize, usize, usize, usize) -> usize;
++    let orig: Orig = unsafe { std::mem::transmute(ORIG_SCREEN_LOAD.load(Ordering::Acquire)) };
++    unsafe { orig(this, arg2, rect, info, arg5, arg6) }
++}
++
++/// True while the screen is getting live frames: then the game's controller is held still, so the
++/// same pad can play the other program on the TV.
++pub fn hold_pad() -> bool {
++    let last = LAST_SERVE_MS.load(Ordering::Relaxed);
++    last != 0 && (sdk::ms() as u64).saturating_sub(last) < LIVE_HOLD_MS
++}
++
++/// Starts the emulator when X is pressed while the launcher tile is on the screen.
++fn probe_launch() {
++    if hold_pad() {
++        return;
++    }
++    let on_launch_screen = LIVE
++        .try_lock()
++        .ok()
++        .and_then(|g| *g)
++        .is_some_and(|c| is_screen_id(c.arg2 as u64));
++    if !on_launch_screen {
++        LAUNCH_HELD.store(false, Ordering::Relaxed);
++        return;
++    }
++    let since_start = (sdk::ms() as u64).saturating_sub(LAUNCH_STARTED_MS.load(Ordering::Relaxed));
++    if since_start < LAUNCH_COOLDOWN_MS {
++        return;
++    }
++    let Some(buttons) = crate::pad::buttons() else {
++        return;
++    };
++    let down = buttons & LAUNCH_BUTTON != 0;
++    if !down {
++        LAUNCH_HELD.store(false, Ordering::Relaxed);
++        return;
++    }
++    if LAUNCH_HELD.swap(true, Ordering::Relaxed) {
++        return;
++    }
++    LAUNCH_STARTED_MS.store(sdk::ms() as u64, Ordering::Relaxed);
++    tracing::info!("tv live: launcher tile pressed; starting the emulator");
++    let launcher = std::env::current_exe()
++        .ok()
++        .and_then(|p| p.parent().map(PathBuf::from))
++        .map(|dir| {
++            let shipped = dir.join("PS2VI").join("GTA3-On-TV.cmd");
++            if shipped.exists() {
++                shipped
++            } else {
++                dir.join("custom-radios").join("GTA3-On-TV.cmd")
++            }
++        })
++        .unwrap_or_else(|| PathBuf::from(r"D:\Vodka\PS2VI\GTA3-On-TV.cmd"));
++    let spawned = std::process::Command::new("cmd.exe")
++        .args(["/c", "start", "GTA3 TV", "/min"])
++        .arg(&launcher)
++        .spawn();
++    match spawned {
++        Ok(_) => tracing::info!("tv live: GTA3-On-TV.cmd started"),
++        Err(e) => tracing::warn!("tv live: could not start GTA3-On-TV.cmd: {e}"),
++    }
++}
++
++fn drop_live(reason: &str) {
++    if let Ok(mut live) = LIVE.try_lock() {
++        if live.is_some() {
++            *live = None;
++            tracing::info!("tv live: picture refresh stopped ({reason})");
++        }
++    }
++}
++
++/// Called from the script tick: reloads the screen picture so the newest frame file shows.
++pub fn tick() {
++    if !INSTALLED.load(Ordering::Acquire) {
++        return;
++    }
++    // While live frames arrive, or while the emulator runs in its own window, the game's controller
++    // is held still, so the same pad can play the other program.
++    crate::pad::set_held(hold_pad() || overlay_active());
++    probe_launch();
++    if !TICK_SEEN.swap(true, Ordering::Relaxed) {
++        tracing::info!("tv live: script tick is running");
++    }
++    let tid = thread_id();
++    if TICK_TID
++        .compare_exchange(0, tid, Ordering::Relaxed, Ordering::Relaxed)
++        .is_ok()
++    {
++        tracing::info!("tv live: script tick runs on thread {tid}");
++    }
++    let now = sdk::ms() as u64;
++    if now.saturating_sub(LAST_RELOAD_MS.load(Ordering::Relaxed)) < RELOAD_MS {
++        return;
++    }
++    let Some(call) = LIVE.try_lock().ok().and_then(|g| *g) else {
++        return;
++    };
++    if call.resource < 0x10000 || call.vtable < 0x10000 {
++        drop_live("bad captured call");
++        return;
++    }
++    // The screen's UI resource must still be the same live object.
++    if sdk::read::<usize>(call.resource) != Some(call.vtable) {
++        drop_live("screen closed");
++        return;
++    }
++    // Reload only when the live picture file changed: it appeared, got a new frame, or went away.
++    let current = live_stamp();
++    let last = LAST_LIVE.try_lock().ok().and_then(|g| *g);
++    if current == last {
++        LAST_RELOAD_MS.store(now, Ordering::Relaxed);
++        return;
++    }
++    if let Ok(mut slot) = LAST_LIVE.try_lock() {
++        *slot = current;
++    }
++
++    if RELOADING
++        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
++        .is_err()
++    {
++        // Another thread is inside the game's screen load right now. Let it finish.
++        return;
++    }
++    LAST_RELOAD_MS.store(now, Ordering::Relaxed);
++    let n = RELOADS.fetch_add(1, Ordering::Relaxed) + 1;
++    if n > MAX_RELOADS {
++        RELOADING.store(false, Ordering::Release);
++        drop_live("test limit reached");
++        return;
++    }
++
++    tracing::info!(
++        "tv live: reload #{n} start on thread {tid}, game memory {} MB",
++        commit_mb()
++    );
++    let mut rect = call.rect;
++    let mut info = call.info;
++    type Orig = unsafe extern "win64" fn(usize, usize, usize, usize, usize, usize) -> usize;
++    let orig: Orig = unsafe { std::mem::transmute(ORIG_SCREEN_LOAD.load(Ordering::Acquire)) };
++    unsafe {
++        orig(
++            call.resource,
++            call.arg2,
++            &mut rect as *mut [u8; 8] as usize,
++            &mut info as *mut [u8; 16] as usize,
++            call.arg5,
++            call.arg6,
++        );
++    }
++    RELOADING.store(false, Ordering::Release);
++    tracing::info!("tv live: reload #{n} done");
++}
++
++pub fn install(base: usize) -> bool {
++    BASE.store(base, Ordering::Release);
++    let check = |rva: usize, expected: &[u8]| -> bool {
++        unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) == expected }
++    };
++    if !check(RVA_RAW_IMAGE_CREATE, ENTRY_RAW_IMAGE_CREATE)
++        || !check(RVA_SCREEN_LOAD, ENTRY_SCREEN_LOAD)
++    {
++        tracing::warn!("tv live: game bytes differ; live TV picture disabled");
++        return false;
++    }
++    let ok = unsafe {
++        sdk::detour(
++            base + RVA_SCREEN_LOAD,
++            ENTRY_SCREEN_LOAD,
++            &[],
++            hook_screen_load as *const () as usize,
++            &ORIG_SCREEN_LOAD,
++        )
++    }
++    .is_ok();
++    if !ok {
++        tracing::warn!("tv live: screen load hook failed; live TV picture disabled");
++        return false;
++    }
++    INSTALLED.store(true, Ordering::Release);
++    tracing::info!(
++        "tv live: screen load hook placed; frame folders {:?}",
++        frame_dirs()
++    );
++    true
++}
