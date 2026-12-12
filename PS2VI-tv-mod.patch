@@ -394,7 +394,7 @@ index 0000000..cdb8778
 +fn frame_dirs() -> Vec<PathBuf> {
 +    let mut dirs = Vec::new();
 +    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
-+        // The PlayStation 2 folder ships as PS2VI; the old name still works.
++        // The PS2 folder ships as PS2VI; the old name still works.
 +        dirs.push(dir.join("PS2VI"));
 +        dirs.push(dir.join("custom-radios"));
 +    }

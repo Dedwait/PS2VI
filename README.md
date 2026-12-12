@@ -1,6 +1,6 @@
 # PS2VI
 
-Starts a PlayStation 2 emulator from the TV console in Vodka (or Larp). You press **X** on the third TV page, the emulator opens on its game list full screen, you pick a game, and you play. Hold **LB + RB + L3 + R3** to stop: the emulator saves its state, closes, and the game gets the pad and the focus back.
+Starts a PS2 emulator from the TV console in Vodka (or Larp). You press **X** in the JoyStation menu of your TV, the emulator opens on its game list full screen, you pick a game, and you play. Hold **LB + RB + L3 + R3** to stop: the emulator saves its state, closes, and the game gets the pad and the focus back.
 
 The folder holds the TV mod, which draws the console page and starts the launcher when you press X, and the helper files that start the emulator.
 

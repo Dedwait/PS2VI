@@ -1,6 +1,6 @@
-# PlayStation 2 on the TV
+# PS2 on the TV
 
-This mod starts a PlayStation 2 emulator from the TV console. You press **X** on the third TV page, pick a game from the emulator's game list, and play it full screen. Hold **LB + RB + L3 + R3** to stop.
+This mod starts a PS2 emulator from the TV console. You press **X** in the JoyStation menu of your TV, pick a game from the emulator's game list, and play it full screen. Hold **LB + RB + L3 + R3** to stop.
 
 You need the emulator, a BIOS file and your own game files. The mod does not supply games.
 
@@ -33,8 +33,8 @@ Run `Setup.cmd` again if you move the emulator to another folder.
 
 ## 3. Add your games and a BIOS file
 
-1. Put your own legally owned PlayStation 2 games in the games folder from step 2 (`.iso`, `.bin` or `.chd`).
-2. Use your own BIOS file, copied from your own PlayStation 2 console.
+1. Put your own legally owned PS2 games in the games folder from step 2 (`.iso`, `.bin` or `.chd`).
+2. Use your own BIOS file, copied from your own PS2 console.
 3. Put the `.bin` file in the `bios` folder inside the emulator folder.
 4. Open PCSX2. In **Settings > BIOS**, pick that file.
 
@@ -43,7 +43,7 @@ Run `Setup.cmd` again if you move the emulator to another folder.
 Start the emulator the way a player does, so you change the same settings the TV uses.
 
 1. Start Vodka (or Larp).
-2. Drive to the TV, open the console, go to the third page.
+2. Drive to the TV, open the console and the JoyStation menu.
 3. Press **X**. The emulator opens on its game list, full screen and on top of the game.
 4. In PCSX2, open **Settings > Game List** and press **Scan**. Your games appear.
 5. Change what you need: graphics renderer, controller, memory card, sound.
