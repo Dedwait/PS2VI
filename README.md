@@ -27,6 +27,8 @@ The setup points every file at those two folders, and copies the TV mod into the
 
 Once everything is set up, open Jason's JoyStation. When his 3 games menu loads, press **X** on your controller to open your PS2.
 
+When you are ready to get back to your main game, press and hold **LB + RB + L3 + R3**. This closes the PS2 and gets you back to the big game.
+
 Full steps, including the cover art, are in [PS2-Emulator-Instructions.md](PS2-Emulator-Instructions.md).
 
 ## Files
