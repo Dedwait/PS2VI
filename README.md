@@ -25,6 +25,8 @@ This project ships no games and no BIOS files.
 
 The setup points every file at those two folders, and copies the TV mod into the game folder. Run it again if you move the emulator.
 
+Once everything is set up, open Jason's JoyStation. When his 3 games menu loads, press **X** on your controller to open your PS2.
+
 Full steps, including the cover art, are in [PS2-Emulator-Instructions.md](PS2-Emulator-Instructions.md).
 
 ## Files
