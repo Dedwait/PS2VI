@@ -6,4 +6,4 @@
 # starts the emulator.
 #
 # Example:
-# C:\Windows\System32\notepad.exe
+# C:\Program Files\My App\myapp.exe
