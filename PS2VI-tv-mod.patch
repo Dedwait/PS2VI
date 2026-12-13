@@ -200,10 +200,10 @@ index d07c4af..a6b88ef 100644
      wheel::install(base);
 diff --git a/mods/custom-radio/src/tv.rs b/mods/custom-radio/src/tv.rs
 new file mode 100644
-index 0000000..cdb8778
+index 0000000..54bd115
 --- /dev/null
 +++ b/mods/custom-radio/src/tv.rs
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,945 @@
 +//! Live picture on the TV console screens inside the minigames.
 +//!
 +//! The game asks the UI image loader for a screen's tiled texture picture (`LoadTiledTextureImage`,
@@ -217,6 +217,10 @@ index 0000000..cdb8778
 +//!
 +//! Frame file: `custom-radios\tv-live.rgba` (falls back to `tv-image.rgba`), 8-byte header with
 +//! little-endian width and height, then `width * height` rows of RGBA bytes, 512x288.
++//!
++//! X on the first TV page starts the program named in `TV-App.txt` instead of that minigame. The
++//! game's controller is held from the press, the program gets the focus, and the pad is given back
++//! when the program stops.
 +
 +use std::path::PathBuf;
 +use std::sync::Mutex;
@@ -241,6 +245,18 @@ index 0000000..cdb8778
 +const LAUNCH_BUTTON: u16 = 0x4000;
 +/// Ignore the button for this long after a start, so one press starts one emulator.
 +const LAUNCH_COOLDOWN_MS: u64 = 20_000;
++/// The first TV minigame page: X starts the program named in `TV-App.txt` there.
++const APP_SCREEN_ID: u64 = 0x608B_F472_BBEB_DF5A;
++/// A text file next to this mod. The first line that is not empty and not a comment names the
++/// program to start.
++const APP_CONFIG: &str = "TV-App.txt";
++/// Shortest gap between two starts from the first page.
++const APP_COOLDOWN_MS: u64 = 3_000;
++/// The game's controller is held this long from the press, so the minigame never sees X.
++const APP_SWALLOW_MS: u64 = 700;
++/// A text file next to this mod: the rectangle of the TV picture on this screen, as `x y width
++/// height` or `width height` (centred).
++const APP_WINDOW: &str = "TV-App-Window.txt";
 +
 +const TV_WIDTH: u32 = 512;
 +const TV_HEIGHT: u32 = 288;
@@ -294,6 +310,30 @@ index 0000000..cdb8778
 +#[link(name = "kernel32")]
 +unsafe extern "system" {
 +    fn GetCurrentThreadId() -> u32;
++    fn GetCurrentProcessId() -> u32;
++}
++
++#[link(name = "user32")]
++unsafe extern "system" {
++    fn EnumWindows(callback: unsafe extern "system" fn(isize, isize) -> i32, param: isize) -> i32;
++    #[link_name = "GetWindowThreadProcessId"]
++    fn window_pid(window: isize, pid: *mut u32) -> u32;
++    fn GetWindowRect(window: isize, rect: *mut [i32; 4]) -> i32;
++    fn IsWindowVisible(window: isize) -> i32;
++    fn ShowWindow(window: isize, cmd: i32) -> i32;
++    fn SetForegroundWindow(window: isize) -> i32;
++    fn GetWindowLongPtrW(window: isize, index: i32) -> isize;
++    fn SetWindowLongPtrW(window: isize, index: i32, value: isize) -> isize;
++    fn SetWindowPos(
++        window: isize,
++        after: isize,
++        x: i32,
++        y: i32,
++        width: i32,
++        height: i32,
++        flags: u32,
++    ) -> i32;
++    fn GetSystemMetrics(index: i32) -> i32;
 +}
 +
 +fn thread_id() -> u32 {
@@ -394,7 +434,7 @@ index 0000000..cdb8778
 +fn frame_dirs() -> Vec<PathBuf> {
 +    let mut dirs = Vec::new();
 +    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
-+        // The PS2 folder ships as PS2VI; the old name still works.
++        // The PlayStation 2 folder ships as PS2VI; the old name still works.
 +        dirs.push(dir.join("PS2VI"));
 +        dirs.push(dir.join("custom-radios"));
 +    }
@@ -464,6 +504,236 @@ index 0000000..cdb8778
 +        }
 +    }
 +    false
++}
++
++/// The program started from the first page, its process id, and how its window is brought in front.
++static APP: Mutex<Option<std::process::Child>> = Mutex::new(None);
++static APP_PID: AtomicU32 = AtomicU32::new(0);
++static APP_WAS_UP: AtomicBool = AtomicBool::new(false);
++static APP_FOCUS_DONE: AtomicBool = AtomicBool::new(false);
++static APP_PLACED: AtomicBool = AtomicBool::new(false);
++static APP_SWALLOW_UNTIL: AtomicU64 = AtomicU64::new(0);
++static APP_MISSING_LOGGED: AtomicBool = AtomicBool::new(false);
++static FOCUS_PID: AtomicU32 = AtomicU32::new(0);
++static FOCUS_FOUND: AtomicBool = AtomicBool::new(false);
++
++/// The program named in `TV-App.txt`, as a full path. `None` when the file is absent or holds no
++/// program line.
++fn app_command() -> Option<PathBuf> {
++    let mut config = None;
++    for dir in frame_dirs() {
++        let path = dir.join(APP_CONFIG);
++        if path.exists() {
++            config = Some(path);
++            break;
++        }
++    }
++    let Some(config) = config else {
++        if !APP_MISSING_LOGGED.swap(true, Ordering::Relaxed) {
++            tracing::info!("tv app: no {APP_CONFIG} found; the first page keeps its minigame");
++        }
++        return None;
++    };
++    let text = match std::fs::read_to_string(&config) {
++        Ok(text) => text,
++        Err(e) => {
++            tracing::warn!("tv app: could not read {}: {e}", config.display());
++            return None;
++        }
++    };
++    for line in text.lines() {
++        let line = line.trim();
++        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
++            continue;
++        }
++        let line = line.trim_matches('"');
++        if line.is_empty() {
++            continue;
++        }
++        let program = PathBuf::from(line);
++        return Some(if program.is_absolute() {
++            program
++        } else {
++            config.parent().map(|dir| dir.join(&program)).unwrap_or(program)
++        });
++    }
++    None
++}
++
++/// Starts the program from the first page. A `.cmd` or `.bat` file runs through `cmd.exe`.
++fn start_app(program: &PathBuf) {
++    let script = program
++        .extension()
++        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
++    let mut command = if script {
++        let mut command = std::process::Command::new("cmd.exe");
++        command.arg("/c").arg(program);
++        command
++    } else {
++        std::process::Command::new(program)
++    };
++    if let Some(dir) = program.parent() {
++        command.current_dir(dir);
++    }
++    command.stdin(std::process::Stdio::null());
++    command.stdout(std::process::Stdio::null());
++    command.stderr(std::process::Stdio::null());
++    match command.spawn() {
++        Ok(child) => {
++            let pid = child.id();
++            APP_PID.store(pid, Ordering::Release);
++            APP_FOCUS_DONE.store(false, Ordering::Release);
++            APP_PLACED.store(false, Ordering::Release);
++            if let Ok(mut slot) = APP.try_lock() {
++                *slot = Some(child);
++            }
++            tracing::info!("tv app: started {} (pid {pid})", program.display());
++        }
++        Err(e) => tracing::warn!("tv app: could not start {}: {e}", program.display()),
++    }
++}
++
++/// The rectangle from `TV-App-Window.txt`: `x y width height`, or `width height` to centre it on
++/// the screen. `None` when the file is absent or holds no rectangle.
++fn app_window_rect() -> Option<[i32; 4]> {
++    for dir in frame_dirs() {
++        let path = dir.join(APP_WINDOW);
++        let Ok(text) = std::fs::read_to_string(&path) else {
++            continue;
++        };
++        for line in text.lines() {
++            let line = line.trim();
++            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
++                continue;
++            }
++            let nums: Vec<i32> = line
++                .split_whitespace()
++                .filter_map(|value| value.parse().ok())
++                .collect();
++            if nums.len() == 4 && nums[2] >= 100 && nums[3] >= 100 {
++                return Some([nums[0], nums[1], nums[2], nums[3]]);
++            }
++            if nums.len() == 2 && nums[0] >= 100 && nums[1] >= 100 {
++                let (screen_w, screen_h) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) };
++                return Some([(screen_w - nums[0]) / 2, (screen_h - nums[1]) / 2, nums[0], nums[1]]);
++            }
++            tracing::warn!("tv app: {APP_WINDOW} line '{line}' is not 'x y width height'");
++        }
++    }
++    None
++}
++
++/// True while the program from the first page runs.
++fn app_running() -> bool {
++    let Ok(mut slot) = APP.try_lock() else {
++        return true;
++    };
++    let Some(child) = slot.as_mut() else {
++        return false;
++    };
++    match child.try_wait() {
++        Ok(Some(status)) => {
++            tracing::info!("tv app: the program stopped ({status})");
++            *slot = None;
++            APP_PID.store(0, Ordering::Release);
++            APP_FOCUS_DONE.store(false, Ordering::Release);
++            false
++        }
++        Ok(None) => true,
++        Err(e) => {
++            tracing::warn!("tv app: could not ask whether the program stopped: {e}");
++            true
++        }
++    }
++}
++
++unsafe extern "system" fn focus_window_cb(window: isize, _param: isize) -> i32 {
++    let target = FOCUS_PID.load(Ordering::Acquire);
++    if target == 0 {
++        return 0;
++    }
++    let mut pid = 0u32;
++    if unsafe { window_pid(window, &mut pid) } == 0 || pid != target {
++        return 1;
++    }
++    if unsafe { IsWindowVisible(window) } == 0 {
++        return 1;
++    }
++    let mut rect = [0i32; 4];
++    if unsafe { GetWindowRect(window, &mut rect) } == 0 {
++        return 1;
++    }
++    // Skip small helper windows such as tooltips.
++    if rect[2] - rect[0] < 200 || rect[3] - rect[1] < 150 {
++        return 1;
++    }
++    // Put the window on the TV picture, without a border.
++    if !APP_PLACED.load(Ordering::Acquire) {
++        if let Some(place) = app_window_rect() {
++            const GWL_STYLE: i32 = -16;
++            const BORDER: isize = 0x00C0_0000 // caption
++                | 0x0004_0000 // thick frame
++                | 0x0002_0000 // minimise box
++                | 0x0001_0000 // maximise box
++                | 0x0008_0000; // system menu
++            let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) };
++            let bare = style & !BORDER;
++            if bare != style {
++                unsafe { SetWindowLongPtrW(window, GWL_STYLE, bare) };
++            }
++            unsafe {
++                SetWindowPos(
++                    window,
++                    0,
++                    place[0],
++                    place[1],
++                    place[2],
++                    place[3],
++                    0x0020 | 0x0040, // SWP_FRAMECHANGED | SWP_SHOWWINDOW
++                );
++            }
++            APP_PLACED.store(true, Ordering::Release);
++            tracing::info!(
++                "tv app: window set to {}x{} at {},{}",
++                place[2],
++                place[3],
++                place[0],
++                place[1]
++            );
++        }
++    }
++    unsafe {
++        ShowWindow(window, 9); // SW_RESTORE
++        SetForegroundWindow(window);
++    }
++    FOCUS_FOUND.store(true, Ordering::Release);
++    0
++}
++
++/// Puts the main window of `pid` in front. Returns true when it found one.
++fn focus_pid(pid: u32) -> bool {
++    if pid == 0 {
++        return false;
++    }
++    FOCUS_PID.store(pid, Ordering::Release);
++    FOCUS_FOUND.store(false, Ordering::Release);
++    unsafe { EnumWindows(focus_window_cb, 0) };
++    FOCUS_FOUND.load(Ordering::Acquire)
++}
++
++/// Gives the focus to the program from the first page, once its window appears.
++fn focus_app() {
++    if APP_FOCUS_DONE.load(Ordering::Acquire) {
++        return;
++    }
++    let pid = APP_PID.load(Ordering::Acquire);
++    if pid == 0 {
++        return;
++    }
++    if focus_pid(pid) {
++        APP_FOCUS_DONE.store(true, Ordering::Release);
++        tracing::info!("tv app: the program is in front; the pad is its own");
++    }
 +}
 +
 +/// Time stamp of the live picture file, so the tick knows when it changed.
@@ -674,22 +944,24 @@ index 0000000..cdb8778
 +    last != 0 && (sdk::ms() as u64).saturating_sub(last) < LIVE_HOLD_MS
 +}
 +
-+/// Starts the emulator when X is pressed while the launcher tile is on the screen.
++/// X on the first page starts the program from `TV-App.txt`; X on the other pages starts the
++/// emulator.
 +fn probe_launch() {
-+    if hold_pad() {
++    if hold_pad() || app_running() {
 +        return;
 +    }
-+    let on_launch_screen = LIVE
-+        .try_lock()
-+        .ok()
-+        .and_then(|g| *g)
-+        .is_some_and(|c| is_screen_id(c.arg2 as u64));
-+    if !on_launch_screen {
++    let Some(screen) = LIVE.try_lock().ok().and_then(|g| *g).map(|c| c.arg2 as u64) else {
++        LAUNCH_HELD.store(false, Ordering::Relaxed);
++        return;
++    };
++    if !is_screen_id(screen) {
 +        LAUNCH_HELD.store(false, Ordering::Relaxed);
 +        return;
 +    }
-+    let since_start = (sdk::ms() as u64).saturating_sub(LAUNCH_STARTED_MS.load(Ordering::Relaxed));
-+    if since_start < LAUNCH_COOLDOWN_MS {
++    let now = sdk::ms() as u64;
++    let first_page = screen == APP_SCREEN_ID;
++    let cooldown = if first_page { APP_COOLDOWN_MS } else { LAUNCH_COOLDOWN_MS };
++    if now.saturating_sub(LAUNCH_STARTED_MS.load(Ordering::Relaxed)) < cooldown {
 +        return;
 +    }
 +    let Some(buttons) = crate::pad::buttons() else {
@@ -703,7 +975,20 @@ index 0000000..cdb8778
 +    if LAUNCH_HELD.swap(true, Ordering::Relaxed) {
 +        return;
 +    }
-+    LAUNCH_STARTED_MS.store(sdk::ms() as u64, Ordering::Relaxed);
++    // The first page starts the chosen program instead of its minigame. The game's controller is
++    // held from this moment, so the minigame does not get the button press.
++    if first_page {
++        if let Some(program) = app_command() {
++            LAUNCH_STARTED_MS.store(now, Ordering::Release);
++            APP_SWALLOW_UNTIL.store(now + APP_SWALLOW_MS, Ordering::Release);
++            crate::pad::set_held(true);
++            tracing::info!("tv app: first page X; starting {}", program.display());
++            start_app(&program);
++            return;
++        }
++        tracing::info!("tv app: no program set; the first page starts the emulator instead");
++    }
++    LAUNCH_STARTED_MS.store(now, Ordering::Release);
 +    tracing::info!("tv live: launcher tile pressed; starting the emulator");
 +    let launcher = std::env::current_exe()
 +        .ok()
@@ -741,9 +1026,22 @@ index 0000000..cdb8778
 +    if !INSTALLED.load(Ordering::Acquire) {
 +        return;
 +    }
-+    // While live frames arrive, or while the emulator runs in its own window, the game's controller
-+    // is held still, so the same pad can play the other program.
-+    crate::pad::set_held(hold_pad() || overlay_active());
++    // While live frames arrive, while the emulator runs in its own window, or while the program
++    // from the first page runs, the game's controller is held still, so the other program gets it.
++    let app_up = app_running();
++    let swallow = APP_SWALLOW_UNTIL.load(Ordering::Acquire) != 0
++        && (sdk::ms() as u64) < APP_SWALLOW_UNTIL.load(Ordering::Acquire);
++    if app_up {
++        APP_WAS_UP.store(true, Ordering::Release);
++        focus_app();
++    } else if APP_WAS_UP.swap(false, Ordering::AcqRel) {
++        // The program stopped: give the game its window and its pad back.
++        let game = unsafe { GetCurrentProcessId() };
++        if focus_pid(game) {
++            tracing::info!("tv app: the game has the focus again");
++        }
++    }
++    crate::pad::set_held(hold_pad() || overlay_active() || app_up || swallow);
 +    probe_launch();
 +    if !TICK_SEEN.swap(true, Ordering::Relaxed) {
 +        tracing::info!("tv live: script tick is running");

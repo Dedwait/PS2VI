@@ -87,6 +87,28 @@ https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/${seria
 
 Next time you start the same game, PCSX2 can load the saved state, so you continue where you stopped.
 
+## 7. Start your own program from the first TV page
+
+The first page of the TV has its own minigame. You can start another program there instead.
+
+1. Open `<game folder>\PS2VI\TV-App.txt` in Notepad.
+2. Put the full path of your program on the last line, for example `C:\Program Files\My App\myapp.exe`.
+3. Save the file. You do not restart the game.
+
+Press **X** on the first TV page. The game stops reading its controller, your program opens in front of the game, and the pad belongs to that program. When you close the program, the game gets the pad and the focus back.
+
+Delete `TV-App.txt` to get the first minigame back. The other TV pages still start the emulator.
+
+### Put the window on the TV picture
+
+`TV-App-Window.txt` sets where the program window goes, so it sits on the TV picture.
+
+1. Open `TV-App-Window.txt` in Notepad.
+2. Write one line: the left, the top, the width and the height in pixels of your screen, for example `1200 500 1440 810`.
+3. Save the file. The mod removes the window border and puts the window there.
+
+With only the width and the height, the window is centred on the screen. Leave the line out to let the program open its own window.
+
 ## Files
 
 | File | What it does |
@@ -96,6 +118,8 @@ Next time you start the same game, PCSX2 can load the saved state, so you contin
 | `GTA3-On-TV.cmd` | Starts PCSX2 on its game list and keeps it full screen on top of the game |
 | `Emulator-Window.ps1` | Removes the window border and fills the screen |
 | `Watch-Pad.ps1` | Reads the pad, holds the game's controller, closes the emulator on the stop combo, closes the console windows |
+| `TV-App.txt` | Names the program that X starts on the first TV page |
+| `TV-App-Window.txt` | Sets where that program window goes on your screen |
 | `PS2-Emulator-Instructions.md` | This file |
 
 ## Notes

@@ -1,0 +1,13 @@
+# The place of the program window on your screen.
+#
+# One line, in pixels of your screen:  x y width height
+# Or only width height, and the window is centred on the screen.
+# Lines that start with # or ; are notes and are not read.
+#
+# To find the numbers: open the first TV page, look at the TV picture, and note where it starts
+# (left, top) and how big it is on your screen.
+#
+# Example:
+# 1200 500 1440 810
+#
+# Leave the line out to let the program open its own window.
