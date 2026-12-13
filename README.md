@@ -1,8 +1,8 @@
 # PS2VI
 
-Starts a PS2 emulator from the TV console in Vodka (or Larp). You press **X** in the JoyStation menu of your TV, the emulator opens on its game list full screen, you pick a game, and you play. Hold **LB + RB + L3 + R3** to stop: the emulator saves its state, closes, and the game gets the pad and the focus back.
+Starts a PS2 emulator from the TV console in Vodka (or Larp). Press **X** on your controller in the JoyStation menu of your TV. The emulator opens on its game list full screen, you pick a game, and you play. Hold **LB + RB + L3 + R3** to stop: the emulator saves its state, closes, and the game gets the pad and the focus back.
 
-The folder holds the TV mod, which draws the console page and starts the launcher when you press X, and the helper files that start the emulator. X on the first TV page starts the program named in `TV-App.txt` instead of that minigame, and the pad goes to that program while it runs.
+The folder holds the TV mod, which draws the console page and starts the launcher when you press **X** on your controller, and the helper files that start the emulator. On the first TV page, **X** on your controller starts the program named in `TV-App.txt` instead of that minigame, and the pad goes to that program while it runs.
 
 The TV mod is from **bbc-mods** (GPL-3.0-or-later). See [CREDITS.md](CREDITS.md).
 
@@ -36,7 +36,7 @@ Full steps, including the cover art, are in [PS2-Emulator-Instructions.md](PS2-E
 | `GTA3-On-TV.cmd` | Starts PCSX2 on its game list and keeps it full screen on top of the game |
 | `Emulator-Window.ps1` | Removes the window border and fills the screen |
 | `Watch-Pad.ps1` | Reads the pad, holds the game's controller, closes the emulator on the stop combo, closes the console windows |
-| `TV-App.txt` | Names the program that X starts on the first TV page |
+| `TV-App.txt` | Names the program that **X** on your controller starts on the first TV page |
 | `TV-App-Window.txt` | Sets where that program window goes on your screen |
 | `PS2-Emulator-Instructions.md` | The player guide |
 | `modfiles\` | The TV mod from bbc-mods: `xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll` |

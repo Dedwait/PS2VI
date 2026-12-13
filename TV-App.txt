@@ -2,7 +2,8 @@
 #
 # Put the full path of the program on the next line. One line only.
 # Lines that start with # or ; are notes and are not read.
-# If this file is missing, or it holds no program line, X on the first page starts the emulator.
+# If this file is missing, or it holds no program line, X on your controller on the first page
+# starts the emulator.
 #
 # Example:
 # C:\Windows\System32\notepad.exe

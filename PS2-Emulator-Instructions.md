@@ -1,6 +1,6 @@
 # PS2 on the TV
 
-This mod starts a PS2 emulator from the TV console. You press **X** in the JoyStation menu of your TV, pick a game from the emulator's game list, and play it full screen. Hold **LB + RB + L3 + R3** to stop.
+This mod starts a PS2 emulator from the TV console. Press **X** on your controller in the JoyStation menu of your TV, pick a game from the emulator's game list, and play it full screen. Hold **LB + RB + L3 + R3** to stop.
 
 You need the emulator, a BIOS file and your own game files. The mod does not supply games.
 
@@ -19,7 +19,7 @@ Keep the folder in mind. The setup asks for it in step 2.
 3. In the window that opens, pick the folder that holds `pcsx2-qt.exe`. Press **Cancel** to type the path instead.
 4. Pick the folder that holds your games. Press **Cancel** to use `Roms` inside the emulator folder. The setup makes that folder for you.
 
-The setup also copies the TV mod into your game folder, so the X press works.
+The setup also copies the TV mod into your game folder, so **X** on your controller works.
 
 The setup writes the emulator path into these files:
 
@@ -44,7 +44,7 @@ Start the emulator the way a player does, so you change the same settings the TV
 
 1. Start Vodka (or Larp).
 2. Drive to the TV, open the console and the JoyStation menu.
-3. Press **X**. The emulator opens on its game list, full screen and on top of the game.
+3. Press **X** on your controller. The emulator opens on its game list, full screen and on top of the game.
 4. In PCSX2, open **Settings > Game List** and press **Scan**. Your games appear.
 5. Change what you need: graphics renderer, controller, memory card, sound.
 6. Hold **LB + RB + L3 + R3** to close the emulator and go back to the game.
@@ -80,7 +80,7 @@ https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/${seria
 
 ## 6. Play
 
-1. Press **X** on the TV page.
+1. Press **X** on your controller, on the TV page.
 2. Pick a game with the pad.
 3. Play.
 4. Hold **LB + RB + L3 + R3** to stop. The emulator saves its state and closes, the game gets the pad back, and you return to Vodka.
@@ -95,7 +95,7 @@ The first page of the TV has its own minigame. You can start another program the
 2. Put the full path of your program on the last line, for example `C:\Program Files\My App\myapp.exe`.
 3. Save the file. You do not restart the game.
 
-Press **X** on the first TV page. The game stops reading its controller, your program opens in front of the game, and the pad belongs to that program. When you close the program, the game gets the pad and the focus back.
+Press **X** on your controller on the first TV page. The game stops reading its controller, your program opens in front of the game, and the pad belongs to that program. When you close the program, the game gets the pad and the focus back.
 
 Delete `TV-App.txt` to get the first minigame back. The other TV pages still start the emulator.
 
