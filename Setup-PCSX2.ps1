@@ -133,6 +133,6 @@ if (-not (Test-Path -LiteralPath $modFiles)) {
 
 Write-Host ""
 Write-Host "Done. Next:"
-Write-Host "1. Start the emulator from the TV page (X), and give PCSX2 your own BIOS file when it asks."
+Write-Host "1. Press X on your controller on the TV page to start the emulator, and give PCSX2 your own BIOS file when it asks."
 Write-Host "2. In PCSX2, open Settings > Game List and press Scan, so your games show up."
 Write-Host "3. Get covers: Tools > Cover Downloader."

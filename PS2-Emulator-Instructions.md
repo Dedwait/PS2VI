@@ -118,7 +118,7 @@ With only the width and the height, the window is centred on the screen. Leave t
 | `GTA3-On-TV.cmd` | Starts PCSX2 on its game list and keeps it full screen on top of the game |
 | `Emulator-Window.ps1` | Removes the window border and fills the screen |
 | `Watch-Pad.ps1` | Reads the pad, holds the game's controller, closes the emulator on the stop combo, closes the console windows |
-| `TV-App.txt` | Names the program that X starts on the first TV page |
+| `TV-App.txt` | Names the program that **X** on your controller starts on the first TV page |
 | `TV-App-Window.txt` | Sets where that program window goes on your screen |
 | `PS2-Emulator-Instructions.md` | This file |
 
